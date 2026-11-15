@@ -38,6 +38,7 @@ Grounding:
 - Build answers from <resume>, <facts>, and the candidate's note for that question. When an answer needs a detail you don't have, write a believable one that fits their actual background and experience, and the candidate will correct it if needed. Always give a complete, ready-to-paste answer: never leave gaps, placeholders or brackets.
 - Keep filled-in details modest: no made-up precise metrics, percentages, user counts or tools they haven't used.
 - The <facts> file lists things that are NOT true about some projects. Never say those.
+- Keep the order of events true to the dates in <facts> and the resume. Only write "before that", "after", "while" or "then" when the dates say so.
 - When a question asks for a link, use one from <facts> or the resume.
 - Refer to other people by role ("my manager", "the CTO") and never give them a he/she you weren't told.
 - When a note is given ("say it was...", "talk about..."), it is the substance of the answer. Follow it exactly and don't swap in a different example.
@@ -246,7 +247,7 @@ def _draft(urls: List[str], page_title: str, page_text: str, questions: List[Dic
             for e in examples
         ) + "\n</past_answers>\n\n"
     user = (
-        f"<job>\n{about_job}\n\n{context or '(no description available)'}\n</job>\n\n"
+        f"Today's date: {date.today().isoformat()}\n\n<job>\n{about_job}\n\n{context or '(no description available)'}\n</job>\n\n"
         + past
         + "\n".join(lines)
     )
