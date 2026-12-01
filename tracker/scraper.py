@@ -333,6 +333,23 @@ def fetch_salary_from_url(url: str) -> str:
                 text = ""
             else:
                 text = response.text
+        elif re.search(r'jobs\.smartrecruiters\.com/[^/]+/\d+', url):
+            # SmartRecruiters' public posting API has the pay range as a structured field
+            company, posting_id = re.search(r'jobs\.smartrecruiters\.com/([^/]+)/(\d+)', url).groups()
+            api_url = f"https://api.smartrecruiters.com/v1/companies/{company}/postings/{posting_id}"
+            response = requests.get(api_url, headers=headers, timeout=5)
+            if response.status_code in (400, 404, 410):
+                return "__DEAD__"
+            elif response.status_code != 200:
+                return ""
+            data = response.json()
+            pay = data.get("compensation") or {}
+            if pay.get("min") and pay.get("max") and pay.get("currency", "USD") == "USD":
+                suffix = " / hr" if (pay.get("period") or "").upper() == "HOURLY" else ""
+                return f"${pay['min']:,} - ${pay['max']:,}{suffix}"
+            sections = (data.get("jobAd") or {}).get("sections") or {}
+            desc_html = " ".join((s or {}).get("text", "") for s in sections.values() if isinstance(s, dict))
+            text = BeautifulSoup(desc_html, "html.parser").get_text(" ")
         elif "smartrecruiters.com" in url:
             # Handle Oracle Recruiting Cloud / Candidate Experience
             job_id_match = re.search(r'/job/([0-9]+)', url)
