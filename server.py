@@ -132,10 +132,14 @@ class JobTrackerHandler(SimpleHTTPRequestHandler):
             content_len = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(content_len).decode("utf-8") if content_len > 0 else "{}"
             urls = json.loads(body).get("urls", [])
+            # A tab that went on to the company's site (Apply on LinkedIn, a
+            # redirect) maps back to its job, so the job isn't opened a second time
+            links = load_page_links()
             normalized = {}
             for url in urls:
                 try:
-                    normalized[url] = normalize_url(url)
+                    key = tab_key(url)
+                    normalized[url] = links.get(key, key)
                 except Exception:
                     normalized[url] = url
             self.send_response(200)
