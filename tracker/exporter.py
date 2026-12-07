@@ -1280,36 +1280,27 @@ def generate_html(new_jobs: List[Dict[str, Any]], output_path: Path = BASE_DIR /
 
         // Opens every job shown on the board in background tabs, best fit first,
         // merged into your already-open job tabs; they then leave the board like
-        // "Apply Now" (one Undo brings them all back)
+        // "Apply Now" (one Undo brings them all back). The extension saves them as
+        // opened itself and tells every dashboard tab, so a reload mid-way loses nothing.
         function openRemainingJobs() {{
-            if (needsExtension(1.3)) return;
+            if (needsExtension(3.12)) return;
             const list = [...(shownJobs || [])].sort((a, b) => (b.fit_score ?? -1) - (a.fit_score ?? -1));
             // With nothing left on the board this just lines up the job tabs already open
             if (list.length && !confirm(`Open ${{list.length}} jobs in new tabs? Each loads when you switch to it, and all job tabs get lined up by resume fit.`)) return;
 
+            const btn = document.getElementById('open-jobs-btn');
+            const label = document.getElementById('open-jobs-text');
+            const before = label.textContent;
+            btn.disabled = true;
+            label.textContent = list.length ? `⏳ Opening ${{list.length}} jobs…` : '⏳ Lining up tabs…';
             const onDone = (event) => {{
                 if (event.source !== window || event.data?.type !== 'jobtracker-open-and-arrange-done') return;
                 window.removeEventListener('message', onDone);
+                btn.disabled = false;
+                label.textContent = before;
                 const r = event.data.result;
                 if (r.error) {{ showToast(`⚠️ Couldn't open jobs: ${{escapeHtml(r.error)}}`, 'error', 6000); return; }}
-                if (!list.length) {{
-                    showToast(r.moved ? `✅ Lined up ${{r.moved}} job tabs, best fit first` : 'No scored job tabs are open.', 'success');
-                    return;
-                }}
-                const urls = list.map(j => j.url);
-                const s = getLocalStorageSet('applied_locally');
-                urls.forEach(u => s.add(u));
-                saveLocalStorageSet('applied_locally', s);
-                undoStack.push({{ action: 'apply', urls }});
-                updateUndoState();
-                filterAndSortJobs();
-                fetch('/api/sync_interactions', {{
-                    method: 'POST',
-                    headers: {{ 'Content-Type': 'application/json' }},
-                    body: JSON.stringify({{ hidden_urls: [], applied_locally: urls }})
-                }}).catch(() => {{}});
-                const already = r.alreadyOpen ? ` (${{r.alreadyOpen}} were already open)` : '';
-                showToast(`✅ Opened ${{r.opened}} jobs${{already}}; ${{r.moved}} job tabs lined up by fit`, 'success', 6000);
+                if (!list.length) showToast(r.moved ? `✅ Lined up ${{r.moved}} job tabs, best fit first` : 'No scored job tabs are open.', 'success');
             }};
             window.addEventListener('message', onDone);
             window.postMessage({{
@@ -1320,6 +1311,23 @@ def generate_html(new_jobs: List[Dict[str, Any]], output_path: Path = BASE_DIR /
                 }}))
             }}, '*');
         }}
+
+        // Sent by the extension to every dashboard tab once jobs are open and saved
+        window.addEventListener('message', (event) => {{
+            if (event.source !== window || event.data?.type !== 'jobtracker-jobs-opened') return;
+            const r = event.data.result;
+            const s = getLocalStorageSet('applied_locally');
+            const urls = (r.urls || []).filter(u => !s.has(u));
+            if (!urls.length) return;
+            urls.forEach(u => s.add(u));
+            saveLocalStorageSet('applied_locally', s);
+            undoStack.push({{ action: 'apply', urls }});
+            updateUndoState();
+            filterAndSortJobs();
+            const already = r.alreadyOpen ? ` (${{r.alreadyOpen}} were already open)` : '';
+            const lined = r.arrangeError ? "; couldn't line up tabs, press the button again to arrange" : `; ${{r.moved}} job tabs lined up by fit`;
+            showToast(`✅ Opened ${{r.opened}} jobs${{already}}${{lined}}`, 'success', 6000);
+        }});
 
         // Live count of job tabs open in Chrome, pushed by the extension on every
         // tab change (Chrome's tab strip stops showing them past a point)

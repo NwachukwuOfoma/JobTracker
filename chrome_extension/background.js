@@ -61,19 +61,44 @@ async function arrangeTabs(dashboard) {
 // Opens the dashboard's remaining jobs (skipping any job already open under any
 // of its links) as placeholder tabs that load the real page when you switch to
 // them, then slots every job tab in by fit. With no jobs it just arranges.
-async function openJobs(dashboard, jobs) {
+// One run at a time: a second click while tabs are still opening would not see
+// them yet and open every job twice.
+let opening = null;
+function openJobs(dashboard, jobs) {
+  if (opening) return Promise.resolve({ error: 'Still opening the last batch of jobs. Give it a moment.' });
+  opening = openJobsOnce(dashboard, jobs).finally(() => { opening = null; });
+  return opening;
+}
+
+async function openJobsOnce(dashboard, jobs) {
   const tabs = await chrome.tabs.query({});
   const jobKeys = jobs.flatMap((j) => j.keys);
   const { normalized } = await api(dashboard, '/api/normalize', { urls: [...tabs.map(tabUrl).filter(Boolean), ...jobKeys] });
   const open = new Set(tabs.map((t) => normalized[tabUrl(t)]));
 
   const toOpen = jobs.filter((j) => !j.keys.some((k) => open.has(normalized[k])));
-  for (const job of toOpen) {
+  await Promise.all(toOpen.map((job) => {
     const lazy = `${LAZY_PAGE}?${new URLSearchParams({ url: job.url, title: job.title || '', fit: job.fit ?? '' })}`;
-    await chrome.tabs.create({ windowId: dashboard.windowId, url: lazy, active: false });
+    return chrome.tabs.create({ windowId: dashboard.windowId, url: lazy, active: false });
+  }));
+
+  // The jobs leave the board here, not in the page: the dashboard may have been
+  // reloaded (or closed) by the time this finishes, and its reply would be lost
+  const urls = jobs.map((j) => j.keys[0]);
+  if (urls.length) await api(dashboard, '/api/sync_interactions', { hidden_urls: [], applied_locally: urls });
+
+  let moved = 0;
+  let arrangeError = '';
+  try {
+    ({ moved } = await arrangeTabs(dashboard));
+  } catch (e) {
+    arrangeError = String(e);  // e.g. Chrome refuses moves while a tab is being dragged
   }
-  const { moved } = await arrangeTabs(dashboard);
-  return { opened: toOpen.length, alreadyOpen: jobs.length - toOpen.length, moved };
+  const result = { opened: toOpen.length, alreadyOpen: jobs.length - toOpen.length, moved, arrangeError, urls };
+  // Every dashboard tab hears it, including a reloaded one whose old page made the request
+  const dashboards = await chrome.tabs.query({ url: ['http://localhost:5050/*', 'http://127.0.0.1:5050/*'] });
+  for (const d of dashboards) chrome.tabs.sendMessage(d.id, { type: 'jobs-opened', result }).catch(() => {});
+  return result;
 }
 
 // How many open tabs are jobs JobTracker knows (Chrome's tab strip stops showing
