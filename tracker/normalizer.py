@@ -167,6 +167,7 @@ def _classify_salary(salary: str) -> Tuple[List[float], Optional[str]]:
     head = text.split("(")[0]
     if re.search(r"\d,?\d{3}", head):
         text = head  # "$93,600 - $124,800 (Est., from $45/hr)": the note doesn't change the unit
+    text = _fix_typed_thousands(text)
     text = re.sub(r"(?<=\d),(?=\d)", "", text)
     values = [float(n) * (1000 if k else 1) for n, k in re.findall(r"(\d+(?:\.\d+)?)\s*(k?)\b", text)]
     if not values or max(values) < 10:
@@ -175,7 +176,25 @@ def _classify_salary(salary: str) -> Tuple[List[float], Optional[str]]:
         return values, "hourly"
     if max(values) < 1000:
         return values, "thousands"
+    # "$130,000 - $180": the end of the range dropped its thousands
+    values = [v * 1000 if 100 <= v < 1000 and max(values) >= 10000 else v for v in values]
+    # "$705,000 - $80,730": a figure 4x the rest of a real salary range is a typo
+    real = [v for v in values if v >= 10000]
+    if len(real) >= 2 and min(real) >= 30000:
+        values = [v for v in values if v <= 4 * min(real)] or values
     return values, "annual"
+
+
+def _fix_typed_thousands(text: str) -> str:
+    """Repairs salaries typed with a misplaced separator, so a typo can't lift a
+    range over the salary floor: "$85,0000" -> "$85,000", "$1450,000" -> "$145,000",
+    "$100,00" -> "$100,000" and "$81.000" -> "$81,000"."""
+    text = re.sub(r"(?<![\d.,])(\d{1,3}),(\d{3})\d+(?![\d.])", r"\1,\2", text)
+    text = re.sub(r"(?<![\d.,])(\d{3})\d,(\d{3})(?!\d)", r"\1,\2", text)
+    text = re.sub(r"(?<![\d.,])(\d{2,3}),(\d{2})(?![\d,])", r"\1,\g<2>0", text)
+    if re.search(r"\d,\d{3}|\d{4}", text):
+        text = re.sub(r"(?<![\d.,])(\d{1,3})\.(\d{3})(?![\d.,])", r"\1,\2", text)
+    return text
 
 def parse_annual_salary(salary: str) -> Optional[Tuple[float, float]]:
     """Parses a salary string into an annual (low, high) range in dollars, or None."""
