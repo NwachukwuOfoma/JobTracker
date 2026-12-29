@@ -39,7 +39,8 @@ Grounding:
 - Keep filled-in details modest: no made-up precise metrics, percentages, user counts or tools they haven't used.
 - The <facts> file lists things that are NOT true about some projects. Never say those.
 - Keep the order of events true to the dates in <facts> and the resume. Only write "before that", "after", "while" or "then" when the dates say so.
-- When a question asks for a link, use one from <facts> or the resume.
+- When a question asks for a link, use one from <links>, <facts> or the resume, and only for the project it is listed with. Never invent a link.
+- Only say a project's code is on GitHub, public or open source when a GitHub repository for that project is listed in <links> or <facts>. A GitHub profile link says nothing about which projects are on it. For a project listed with an App Store or other link, point to that instead. This wins over anything a past answer or an earlier draft says.
 - Refer to other people by role ("my manager", "the CTO") and never give them a he/she you weren't told.
 - When a note is given ("say it was...", "talk about..."), it is the substance of the answer. Follow it exactly and don't swap in a different example.
 
@@ -70,6 +71,34 @@ def _load_facts() -> str:
         return FACTS_FILE.read_text().strip()
     except OSError:
         return ""
+
+
+def _resume_links(path: Optional[Path]) -> str:
+    """
+    The resume's clickable links, one "text: URL" per line. Extracting a PDF's text
+    drops them, so a project name linked to its App Store page reads as having no link.
+    Kept apart from load_resume(), whose text decides when every job is re-scored.
+    """
+    if not path or path.suffix.lower() != ".pdf":
+        return ""
+    lines = []
+    try:
+        from pypdf import PdfReader
+        for page in PdfReader(path).pages:
+            chunks = []
+            page.extract_text(visitor_text=lambda text, cm, tm, font, size: chunks.append(
+                (text.strip(), tm[4] * cm[0] + tm[5] * cm[2] + cm[4], tm[4] * cm[1] + tm[5] * cm[3] + cm[5])))
+            for ref in page.get("/Annots") or []:
+                link = ref.get_object()
+                url = (link.get("/A") or {}).get("/URI")
+                if not url or url.startswith("mailto:"):
+                    continue
+                x0, y0, x1, y1 = (float(n) for n in link["/Rect"])
+                label = " ".join(t for t, x, y in chunks if t and x0 - 2 <= x <= x1 and y0 - 1 <= y <= y1)
+                lines.append(f"{label or '(unlabeled)'}: {url}")
+    except Exception as e:
+        logger.warning(f"Couldn't read the links in {path.name}: {e}")
+    return "\n".join(lines)
 
 
 def _words(text: str) -> set:
@@ -202,7 +231,7 @@ def draft_answers(urls: List[str], page_title: str, page_text: str, questions: L
 
 
 def _draft(urls: List[str], page_title: str, page_text: str, questions: List[Dict], retry_long: bool = True) -> Dict:
-    resume, _, _ = load_resume()
+    resume, _, resume_path = load_resume()
     key = _load_api_key()
     if not resume:
         return {"error": "No resume found (looked for NwachukwuOfomaResume in Downloads, Documents and Desktop)."}
@@ -254,7 +283,7 @@ def _draft(urls: List[str], page_title: str, page_text: str, questions: List[Dic
     system = [
         {"type": "text", "text": STYLE},
         # Stable across every request, so it's cached; the job and questions come after
-        {"type": "text", "text": f"<resume>\n{resume}\n</resume>\n\n<facts>\n{_load_facts()}\n</facts>",
+        {"type": "text", "text": f"<resume>\n{resume}\n</resume>\n\n<links>\n{_resume_links(resume_path)}\n</links>\n\n<facts>\n{_load_facts()}\n</facts>",
          "cache_control": {"type": "ephemeral"}},
     ]
     schema = {
